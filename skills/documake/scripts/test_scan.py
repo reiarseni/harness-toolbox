@@ -71,6 +71,19 @@ class GitPathTests(unittest.TestCase):
     def test_name_git_quotes_even_without_quotepath(self):
         self.check_inventory('mó"du\tlo.py')
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux byte filenames")
+    def test_non_utf8_name(self):
+        self.commit({"modulo.py": "a = 1\n"})
+        path = os.path.join(os.fsencode(self.root), b"m\xf3dulo.py")
+        with open(path, "wb") as fh:
+            fh.write(b"a = 1\nb = 2\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
+
+        r = scan.scan(self.root, 4)
+        self.assertEqual(r["files"], 2)
+        self.assertEqual(r["largest"][0]["path"], os.fsdecode(b"m\xf3dulo.py"))
+
     def test_untracked_accented_file(self):
         self.commit({"modulo.py": "a = 1\n"})
         self.write("señal.py", "a = 1\nb = 2\n")
