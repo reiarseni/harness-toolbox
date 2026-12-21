@@ -99,10 +99,18 @@ def run(cmd, cwd):
         return None
 
 
+def run_bytes(cmd, cwd):
+    try:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=60)
+        return r.stdout if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 def list_files(root):
-    out = run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], root)
+    out = run_bytes(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], root)
     if out is not None:
-        files = [f for f in out.splitlines() if f]
+        files = [os.fsdecode(f) for f in out.split(b"\0") if f]
         return [f for f in files if not any(p in EXCLUDED_DIRS for p in f.split("/")[:-1])], True
     files = []
     for dp, dns, fns in os.walk(root):
@@ -229,9 +237,10 @@ def scan(root, depth):
     hotspots, recent, head_sha = [], [], None
     if is_git:
         head_sha = (run(["git", "rev-parse", "--short", "HEAD"], root) or "").strip() or None
-        log = run(["git", "log", "--since=12 months ago", "--name-only", "--pretty=format:"], root)
+        log = run_bytes(["git", "log", "-z", "--since=12 months ago", "--name-only", "--pretty=format:"], root)
         if log:
-            c = collections.Counter(l for l in log.splitlines() if l and os.path.splitext(l)[1].lower() in LANGS)
+            paths = (os.fsdecode(p) for p in log.split(b"\0") if p)
+            c = collections.Counter(l for l in paths if os.path.splitext(l)[1].lower() in LANGS)
             hotspots = [{"path": p, "commits": n} for p, n in c.most_common(15) if os.path.exists(os.path.join(root, p))]
         rl = run(["git", "log", "-15", "--pretty=format:%h %ad %s", "--date=short"], root)
         recent = rl.splitlines() if rl else []
@@ -330,6 +339,8 @@ def main():
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--depth", type=int, default=4, help="directory aggregation depth")
     a = ap.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     if not os.path.isdir(a.root):
         sys.exit(f"Not a directory: {a.root}")
     r = scan(a.root, a.depth)
