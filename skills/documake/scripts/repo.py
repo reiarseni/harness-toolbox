@@ -572,12 +572,19 @@ OBS_IMAGES = re.compile(r"(grafana|loki|prometheus|promtail|jaeger|tempo|sentry|
 
 def ignored_paths(root):
     """Paths git ignores that exist on disk (not known caches): candidates for user data outside git."""
-    out = run(["git", "ls-files", "-o", "-i", "--exclude-standard", "--directory"], root)
-    if out is None:
+    # NUL-delimited paths are unquoted regardless of core.quotePath.
+    try:
+        result = subprocess.run(
+            ["git", "ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z"],
+            cwd=root, capture_output=True, timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
         return None
     res = []
-    for line in out.splitlines():
-        rel = line.rstrip("/")
+    for raw in result.stdout.split(b"\0"):
+        rel = os.fsdecode(raw).rstrip("/")
         if not rel or any(part in CACHE_NAMES or part.endswith((".egg-info", ".pyc")) for part in rel.split("/")):
             continue
         full = os.path.join(root, rel)
